@@ -540,11 +540,11 @@ const common = () => ({ id: uid(), opacity: 1, locked: false, visible: true });
 const fillDefaults = (fill, fill2, type = 'solid') => ({ fillType: type, fill, fill2, angle: 90, fillOpacity: 1, fillA: 1, fill2A: 1, mids: [], rCx: 50, rCy: 50, rR: 71 });
 const GRAD_KEYS = ['fillA', 'fill2A', 'mids', 'rCx', 'rCy', 'rR'];
 const HOLES_DEFAULT = () => ({ on: false, count: 4, d: 6, inset: 20, color: '#374151', finish: 'none', stickerColor: '#ffffff', stickerD: 20 });
-const makeBase = () => ({ ...common(), type: 'base', name: 'База', x: 0, y: 0, w: 1000, h: 700, thickness: 4, ...fillDefaults('#ffffff', '#dbe4ff'), image: null, holes: HOLES_DEFAULT(), splits: [], partMargin: 50 });
+const makeBase = () => ({ ...common(), type: 'base', pocketTape: 6, pocketFilm: 8, name: 'База', x: 0, y: 0, w: 1000, h: 700, thickness: 4, ...fillDefaults('#ffffff', '#dbe4ff'), image: null, holes: HOLES_DEFAULT(), splits: [], partMargin: 50 });
 const makeShape = (kind = 'solid') => ({ ...common(), type: 'shape', name: 'Слой', x: 0, y: 0, w: 300, h: 200, rot: 0, radius: 0, image: null,
   ...fillDefaults(kind === 'grad' ? '#2563eb' : '#f59e0b', '#a5f3fc', kind === 'grad' ? 'linear' : kind === 'empty' ? 'none' : 'solid') });
-const makePocket = () => ({ ...common(), type: 'pocket', name: 'Карман', x: 0, y: 0, w: 0, h: 0, rot: 0, iw: 210, ih: 297, fill: 'none', fillSeed: 1 + Math.floor(Math.random() * 1e6), fillAccent: '#1f2937',
-  sides: { t: false, r: true, b: true, l: true }, tape: 10, tapeColor: '#ffffff', gap: 2, notch: 'round', notchSize: 20, showName: true, nameFs: 0, film: true, filmW: 15, image: null });
+const makePocket = (defaults = base()) => ({ ...common(), type: 'pocket', name: 'Карман', x: 0, y: 0, w: 0, h: 0, rot: 0, iw: 210, ih: 297, fill: 'none', fillSeed: 1 + Math.floor(Math.random() * 1e6), fillAccent: '#1f2937',
+  sides: { t: false, r: true, b: true, l: true }, standard: true, system: false, ownTape: false, ownFilm: false, tape: defaults?.pocketTape ?? 6, tapeColor: '#ffffff', gap: 2, notch: 'round', notchSize: 20, showName: true, nameFs: 0, film: true, filmW: defaults?.pocketFilm ?? 8, image: null });
 const makeText = () => ({ ...common(), type: 'text', name: 'Текст', x: 0, y: 0, w: 0, h: 0, rot: 0,
   text: 'Заголовок стенда', font: 'Montserrat', size: 60, weight: 700, italic: false, underline: false, strike: false, caps: false,
   align: 'center', lh: 1.2, ls: 0, skew: 0, color: '#1f2937', colorOpacity: 1, strokeW: 0, strokeColor: '#ffffff', wrap: false, boxW: 600,
@@ -695,13 +695,30 @@ function normGrid(g) { const d = GRID_DEFAULT(); if (!g || typeof g !== 'object'
   return { on: !!g.on, step: clamp(+g.step || 50, 2, 5000), color: normHex(g.color) || d.color, lineOpacity: isFinite(g.lineOpacity) ? clamp(+g.lineOpacity, 0, 1) : d.lineOpacity, snap: g.snap !== false, export: !!g.export }; }
 const newDoc = () => ({ version: 5, title: DEFAULT_TITLE, pricing: normPricing(), grid: GRID_DEFAULT(), groups: [], objects: [makeBase()] });
 
+const PET = {
+  '297x420': [312, 430], '420x297': [435, 305],
+  '210x297': [225, 305], '297x210': [312, 220],
+  '148x210': [165, 220], '210x148': [225, 155],
+  '105x148': [120, 156], '148x105': [164, 114]
+};
+const systemName = 'Перекидная система 2 × А4';
+const pocketLabel = o => o.system ? systemName : formatName(o.iw, o.ih);
 function pocketGeom(o) {
+  if (o.system) return { w: 455, h: 305, ix: 7.5, iy: 1 };
+
   const s = o.sides, t = o.tape, g = o.gap, L = s.l ? t : 0, R = s.r ? t : 0, T = s.t ? t : 0, Bo = s.b ? t : 0;
+  const fixed = o.standard && PET[o.iw + 'x' + o.ih];
+  if (fixed) {
+    const [w, h] = fixed;
+    return { w, h, ix: clamp((w - o.iw + L - R) / 2, 0, w - o.iw),
+      iy: clamp((h - o.ih + T - Bo) / 2, 0, h - o.ih) };
+  }
   return { w: o.iw + 2 * g + L + R, h: o.ih + 2 * g + T + Bo, ix: L + g, iy: T + g };
 }
 /* длина полос по проклеенным сторонам кармана, мм. Полосы режутся встык: в каждом углу, где
    сходятся две проклеенные стороны, одна полоса короче на ширину другой — вычитаем ширину полосы */
 function tapedLen(o, stripW = 0) {
+  if (o.system) return 2 * tapedLen({ ...o, system: false }, stripW);
   const g = pocketGeom(o), s_ = o.sides, sum = (s_.t ? g.w : 0) + (s_.b ? g.w : 0) + (s_.l ? g.h : 0) + (s_.r ? g.h : 0);
   const corners = [['t', 'r'], ['r', 'b'], ['b', 'l'], ['l', 't']].filter(([a, c]) => s_[a] && s_[c]).length;
   return Math.max(0, sum - corners * stripW);
@@ -761,7 +778,7 @@ function applyAngle(x, A) {
 
 function normalizeObj(raw, ids) {
   if (!raw || typeof raw !== 'object' || !MAKERS[raw.type]) return null;
-  const o = Object.assign(MAKERS[raw.type](), raw);
+  const o = Object.assign(raw.type === 'pocket' ? makePocket(null) : MAKERS[raw.type](), raw);
   if (typeof o.id !== 'string' || ids.has(o.id)) o.id = uid();
   if (typeof o.group !== 'string' || !o.group) delete o.group;
   if (o.type === 'pocket' || o.type === 'shape' || o.type === 'text' || o.type === 'qr' || o.type === 'item' || o.type === 'divider') { const t = +o.tilt || 0; o.tilt = Math.abs(t) < 0.01 ? 0 : clamp(r2(t), -45, 45); } else delete o.tilt;
@@ -780,6 +797,8 @@ function normalizeObj(raw, ids) {
       .map(m => ({ id: String(m.id || uid()), c: normHex(m.c) || '#888888', a: a01(m.a), p: pc(m.p, 0.01, 0.99, 0.5) })).sort((x, y) => x.p - y.p);
   }
   if (o.type === 'base') {
+    o.pocketTape = clamp(+o.pocketTape || 6, 1, 60);
+    o.pocketFilm = clamp(+o.pocketFilm || 8, 1, 100);
     o.x = 0; o.y = 0; o.thickness = o.thickness === 5 ? 5 : 4;
     const i = o.image;
     if (i && !(i.w > 0 && i.h > 0 && typeof i.asset === 'string')) o.image = null;
@@ -833,12 +852,18 @@ function normalizeObj(raw, ids) {
   if (o.type === 'pocket') {
     if (!(o.iw > 0 && o.ih > 0)) return null;
     const s = o.sides || {}; o.sides = { t: !!s.t, r: !!s.r, b: !!s.b, l: !!s.l };
-    o.tape = clamp(+o.tape || 10, 1, 60); o.gap = clamp(+o.gap || 0, 0, 30);
+    // Старые макеты сохраняют расчётные размеры и индивидуальные ширины.
+    o.standard = raw.standard === true;
+    o.system = raw.system === true;
+    if (o.system) { o.iw = 210; o.ih = 297; o.standard = true; }
+    o.ownTape = raw.ownTape !== false;
+    o.ownFilm = raw.ownFilm !== false;
+    o.tape = clamp(+o.tape || 6, 1, 60); o.gap = clamp(+o.gap || 0, 0, 30);
     // выемка под палец: прежние проекты хранили true/false
     o.notch = o.notch === true ? 'round' : ['none', 'round', 'cornerL', 'cornerR'].includes(o.notch) ? o.notch : 'none';
     o.notchSize = clamp(+o.notchSize || 20, 3, 100);
     o.tapeColor = normHex(o.tapeColor) || '#ffffff';
-    o.film = o.film !== false; o.filmW = clamp(+o.filmW || 15, 1, 100);
+    o.film = o.film !== false; o.filmW = clamp(+o.filmW || 8, 1, 100);
     if (o.image && typeof o.image.asset !== 'string') o.image = null;
     else if (o.image) o.image = { asset: o.image.asset, opacity: isFinite(o.image.opacity) ? o.image.opacity : 1 };
     syncDerived(o);
@@ -869,6 +894,7 @@ function normalize(d) {
   const bi = out.findIndex(o => o.type === 'base'); if (bi < 0) return null;
   const [b] = out.splice(bi, 1);
   const rest = out.filter(o => o.type !== 'base');
+  rest.forEach(o => applyPocketDefaults(o, b));
   const single = t => { const i = rest.findIndex(o => o.type === t); return (o, j) => o.type !== t || j === i; }; // по одному слою отверстий и сетки
   // старые проекты: элемент «Сетка» становится настройкой документа (кнопка «Сетка» в верхней панели)
   const oldGrid = rest.find(o => o.type === 'grid');
@@ -1256,7 +1282,14 @@ function placeInView(o) {
   o.x = Math.round(cx - o.w / 2); o.y = Math.round(cy - o.h / 2);
 }
 const nextName = (type, word) => `${word} ${doc.objects.filter(o => o.type === type).length + 1}`;
+function applyPocketDefaults(o, b) {
+  if (o.type !== 'pocket') return;
+  if (!o.ownTape) o.tape = b.pocketTape;
+  if (!o.ownFilm) o.filmW = b.pocketFilm;
+  syncDerived(o);
+}
 function insertObj(o) {
+  applyPocketDefaults(o, base());
   const h = doc.objects.findIndex(x => x.type === 'holes');
   if (h > 0 && o.type !== 'holes') doc.objects.splice(h, 0, o); else doc.objects.push(o); // отверстия остаются сверху
   if (o.type === 'grid') { const i = doc.objects.indexOf(o); if (i < 0) doc.objects.push(o); }
@@ -1656,6 +1689,11 @@ function fillMarkup(o, g, exp) { // всё — в пределах вклады�
   return m;
 }
 function pocketMarkup(o, exp) {
+  if (o.system) {
+    const leaf = { ...o, system: false, showName: false };
+    return pocketMarkup(leaf, exp) + '<g transform="translate(230 0)">' +
+      pocketMarkup({ ...leaf, id: o.id + '-right' }, exp) + '</g>';
+  }
   const g = pocketGeom(o), t = o.tape, s = o.sides, w = g.w, h = g.h, vs = exp ? '' : ' vector-effect="non-scaling-stroke"';
   let m = '';
   const href = o.image && assetHref(o.image.asset, exp);
@@ -1678,13 +1716,15 @@ function pocketMarkup(o, exp) {
     }
     m += '</g>';
   }
-  const tape = (x, y, tw, th) => `<rect x="${x}" y="${y}" width="${tw}" height="${th}" fill="${o.tapeColor}" fill-opacity=".97" stroke="#000" stroke-opacity=".3" stroke-width="${exp ? 0.3 : 1}"${vs}/>`;
+  const tape = (x, y, tw, th, color = "#fff") => `<rect x="${x}" y="${y}" width="${tw}" height="${th}" fill="${color}" fill-opacity=".97" stroke="#000" stroke-opacity=".3" stroke-width="${exp ? 0.3 : 1}"${vs}/>`;
   const d = plasticPath(o, w, h), cid = 'pk-' + o.id; // скотч обрезается по форме пластика (срезанный уголок)
   let tp = '';
-  if (s.t) tp += tape(0, 0, w, t);
-  if (s.b) tp += tape(0, h - t, w, t);
-  if (s.l) tp += tape(0, 0, t, h);
-  if (s.r) tp += tape(w - t, 0, t, h);
+  for (const [width, color] of [[t, '#fff'], [o.filmW, o.tapeColor]]) {
+    if (s.t) tp += tape(0, 0, w, width, color);
+    if (s.b) tp += tape(0, h - width, w, width, color);
+    if (s.l) tp += tape(0, 0, width, h, color);
+    if (s.r) tp += tape(w - width, 0, width, h, color);
+  }
   if (tp) m += `<clipPath id="${cid}"><path d="${d}"/></clipPath><g clip-path="url(#${cid})">${tp}</g>`;
   m += `<path d="${d}" fill="#ffffff" fill-opacity=".22"/><path d="${d}" fill="url(#glare)"/>` +
     `<path d="${d}" fill="none" stroke="#111827" stroke-opacity=".8" stroke-width="${exp ? 0.8 : 1.5}"${vs}/>`;
@@ -2655,7 +2695,7 @@ function layerTag(o) {
   if (o.type === 'item') return itemTag(o);
   if (o.type === 'divider') return 'линия';
   if (o.type === 'base') return 'фон';
-  if (o.type === 'pocket') return formatName(o.iw, o.ih);
+  if (o.type === 'pocket') return pocketLabel(o);
   if (o.type === 'holes') return o.count + ' шт';
   if (o.type === 'text') return fontDef(o.font).label;
   if (o.type === 'grid') return fmtLen(o.step) + ' ' + unitLabel();
@@ -2780,7 +2820,7 @@ const refreshBindings = () => renderProps(); // перечитать поля б
 function renderProps() {
   const o = sel && byId(sel);
   const multi = selIds.length > 1;
-  const sig = multi ? 'multi|' + selIds.join() + unit : o ? [o.id, o.type, o.locked, o.fillType, o.image ? o.image.asset : '-', unit, o.font, o.wrap, o.type === 'pocket' ? o.notch : '', o.type === 'base' ? o.holes.on + o.holes.finish + o.splits.map(l => l.id + l.axis).join() : '', o.type === 'text' ? o.shadow.on : ''].join('|') : 'none';
+  const sig = multi ? 'multi|' + selIds.join() + unit : o ? [o.id, o.type, o.locked, o.fillType, o.image ? o.image.asset : '-', unit, o.font, o.wrap, o.type === 'pocket' ? o.notch + o.system : '', o.type === 'base' ? o.holes.on + o.holes.finish + o.splits.map(l => l.id + l.axis).join() : '', o.type === 'text' ? o.shadow.on : ''].join('|') : 'none';
   if (sig !== propsSig) {
     propsSig = sig; bindings = [];
     const build = { base: buildBase, shape: buildShape, pocket: buildPocket, holes: buildHoles, text: buildText, grid: buildGrid, qr: buildQR, item: buildItem, divider: buildDivider }[o && o.type];
@@ -3048,6 +3088,14 @@ function buildBase(o) {
       el('p', { class: 'hint' }, 'На холсте (когда подложка выделена): тяните картинку, чтобы сдвинуть, за ручки — масштаб. ', el('kbd', {}, 'Shift'), ' — без пропорций, ', el('kbd', {}, 'Ctrl'), ' — без привязки.'));
   }
   return [
+    sec('Ширина полос на карманах',
+      el('fieldset', { disabled: L },
+        ...[['Скотч', 'pocketTape', 'tape', 'ownTape', 60], ['Самоклейка', 'pocketFilm', 'filmW', 'ownFilm', 100]]
+          .map(([label, field, prop, own, max]) => row(lenField(label, () => O()[field], (v, k) => upd(k, b => {
+            b[field] = v;
+            for (const x of doc.objects) if (x.type === 'pocket' && !x[own]) x[prop] = v;
+          }), { min: 1, max }))),
+        el('p', { class: 'hint' }, 'Для новых карманов и всех карманов без индивидуальной настройки.'))),
     sec('Подложка',
       el('fieldset', { disabled: L },
         row(textField(() => O().name, v => upd(null, x => x.name = v), 'База')),
@@ -3190,19 +3238,29 @@ function sidesField(O, upd) {
 }
 function buildPocket(o) {
   const [O, upd] = ctx(o), L = o.locked;
-  const fmtSel = el('select', { title: 'Формат вкладыша' }, el('option', { value: '' }, 'Свой формат'),
+  const inherit = (label, own, prop, field) => checkField(label, () => !O()[own], on => upd(null, x => {
+    x[own] = !on;
+    if (on) x[prop] = base()[field];
+  }));
+  const fmtSel = el('select', { title: 'Формат вкладыша' }, el('option', { value: 'system' }, systemName), el('option', { value: '' }, 'Свой формат'),
     POCKET_FORMATS.map(([n, a, b]) => el('option', { value: a + 'x' + b }, `${n} — ${a}×${b} мм`)));
-  bind(fmtSel, () => { const x = O(), a = Math.min(x.iw, x.ih), b = Math.max(x.iw, x.ih); return POCKET_FORMATS.some(f => f[1] === a && f[2] === b) ? a + 'x' + b : ''; });
+  bind(fmtSel, () => { const x = O(); if (x.system) return 'system'; const a = Math.min(x.iw, x.ih), b = Math.max(x.iw, x.ih); return x.standard && POCKET_FORMATS.some(f => f[1] === a && f[2] === b) ? a + 'x' + b : ''; });
   fmtSel.addEventListener('change', () => {
-    if (!fmtSel.value) return;
+    if (fmtSel.value === 'system') return upd(null, x => Object.assign(x, { system: true, standard: true, iw: 210, ih: 297 }));
+    if (!fmtSel.value) return upd(null, x => { x.system = x.standard = false; });
     const [a, b] = fmtSel.value.split('x').map(Number);
-    upd(null, x => { const land = x.iw > x.ih; x.iw = land ? b : a; x.ih = land ? a : b; });
+    upd(null, x => { x.system = false; x.standard = true; const land = x.iw > x.ih; x.iw = land ? b : a; x.ih = land ? a : b; });
   });
   const outer = el('div', { class: 'info' });
   bind(outer, () => { const x = O(); return `Карман целиком: ${fmtLen(x.w)} × ${fmtLen(x.h)} ${unitLabel()}`; }, 'textContent');
   const warn = warnField(() => {
     const x = O(), b = base(), out = [];
     if (cornersOf(x).some(p => p.x < -0.01 || p.y < -0.01 || p.x > b.w + 0.01 || p.y > b.h + 0.01)) out.push('Карман выходит за край подложки.');
+    const g = pocketGeom(x);
+    if (x.standard && (x.system || PET[x.iw + 'x' + x.ih]) &&
+        (x.iw + x.tape * (+x.sides.l + +x.sides.r) > (x.system ? 225 : g.w) ||
+         x.ih + x.tape * (+x.sides.t + +x.sides.b) > g.h))
+      out.push('Между полосами скотча не помещается вкладыш. Уменьшите ширину скотча.');
     const hit = doc.objects.filter(k => k.type === 'pocket' && k.id !== x.id && k.visible && boxesOverlap(k, x));
     if (hit.length) out.push('Пересекается: ' + hit.map(k => '«' + k.name + '»').join(', ') + '.');
     const h = holesCfg();
@@ -3244,16 +3302,18 @@ function buildPocket(o) {
       el('fieldset', { disabled: L },
         cap('Цвет рамки'),
         row(colorField(() => O().tapeColor, (v, k) => upd(k ? 'tapeColor' : null, x => x.tapeColor = v))),
-        row(lenField('Ширина самоклейки', () => O().filmW, (v, k) => upd(k, x => x.filmW = v), { min: 1, max: 100, title: 'Ширина цветной самоклейки по периметру кармана — для площади в спецификации' })))),
+        row(inherit('Самоклейка как на подложке', 'ownFilm', 'filmW', 'pocketFilm')),
+        row(lenField('Ширина самоклейки', () => O().filmW, (v, k) => upd(k, x => { x.ownFilm = true; x.filmW = v; }), { min: 1, max: 100, title: 'Ширина цветной самоклейки по периметру кармана — для площади в спецификации' })))),
     sec('Формат и положение',
       el('fieldset', { disabled: L },
         cap('Формат вкладыша'),
         row(fmtSel, flipButton(o.id), rotButton(o.id)),
-        el('div', { class: 'wh-swap' },
-          lenField('Ш', () => O().iw, (v, k) => upd(k, x => x.iw = v), { min: 10, max: 5000, title: 'Ширина вкладыша' }),
+        o.system ? cap('Два вкладыша А4 по 210 × 297 мм') : el('div', { class: 'wh-swap' },
+          lenField('Ш', () => O().iw, (v, k) => upd(k, x => { x.system = false; x.iw = v; }), { min: 10, max: 5000, title: 'Ширина вкладыша' }),
           B('swap', '', () => upd(null, x => { const cx = x.x + x.w / 2, cy = x.y + x.h / 2; [x.iw, x.ih] = [x.ih, x.iw]; syncDerived(x); x.x = r2(cx - x.w / 2); x.y = r2(cy - x.h / 2); }), { cls: 'btn', title: 'Поменять ширину и высоту местами' }),
-          lenField('В', () => O().ih, (v, k) => upd(k, x => x.ih = v), { min: 10, max: 5000, title: 'Высота вкладыша' })),
+          lenField('В', () => O().ih, (v, k) => upd(k, x => { x.system = false; x.ih = v; }), { min: 10, max: 5000, title: 'Высота вкладыша' })),
         outer,
+        el('p', { class: 'hint' }, 'У А3–А6 и перекидной системы габариты фиксированы. Для расчёта по зазору выберите «Свой формат».'),
         posGrid(O, upd),
         el('div', { class: 'btns' },
           el('button', { type: 'button', class: 'btn', onclick: () => upd(null, x => { x.x = (base().w - x.w) / 2; }) }, 'По центру ↔'),
@@ -3263,9 +3323,10 @@ function buildPocket(o) {
     sec('Проклейка',
       el('fieldset', { disabled: L },
         sidesField(O, upd),
+        row(inherit('Скотч как на подложке', 'ownTape', 'tape', 'pocketTape')),
         el('div', { class: 'grid2', style: 'margin-top:8px' },
-          lenField('Лента', () => O().tape, (v, k) => upd(k, x => x.tape = v), { min: 1, max: 60, title: 'Ширина ленты двустороннего скотча' }),
-          lenField('Зазор', () => O().gap, (v, k) => upd(k, x => x.gap = v), { min: 0, max: 30, title: 'Запас между вкладышем и скотчем' })))),
+          lenField('Скотч', () => O().tape, (v, k) => upd(k, x => { x.ownTape = true; x.tape = v; }), { min: 1, max: 60, title: 'Ширина ленты двустороннего скотча' }),
+          lenField('Зазор', () => O().gap, (v, k) => upd(k, x => x.gap = v), { min: 0, max: 30, title: 'Зазор применяется только к расчётным размерам' })))),
     sec('Выемка под палец',
       el('fieldset', { disabled: L },
         cap('На открытой стороне'),
@@ -3686,7 +3747,7 @@ const pk = (iw, ih, name) => () => { const o = makePocket(); o.iw = iw; o.ih = i
 const tx = (text, size, weight, plate) => () => { const o = makeText(); o.text = text; o.size = size; o.weight = weight; o.name = plate ? 'Плашка' : 'Текст';
   if (plate) { const t = standTheme(); o.font = t.font; o.weight = 400; o.plate = normPlate({ ...themePlate(), ...(plate.style ? shapeDef(plate.style) : {}), ...plate }); o.color = plateBare(o.plate) ? t.accent : t.text; } return o; };
 const LIB = [
-  ['Карманы', [['A4', pk(210, 297)], ['A4 альбомный', pk(297, 210)], ['A3', pk(297, 420)], ['A5', pk(148, 210)], ['A6', pk(105, 148)], ['Фото 10×15', pk(150, 100, 'Фото 10×15')], ['Фото 15×21', pk(210, 150, 'Фото 15×21')], ['Подпись', pk(210, 40, 'Подпись')]]],
+  ['Карманы', [[systemName, () => ({ ...makePocket(), system: true, name: systemName })], ['A4', pk(210, 297)], ['A4 альбомный', pk(297, 210)], ['A3', pk(297, 420)], ['A5', pk(148, 210)], ['A6', pk(105, 148)], ['Фото 10×15', pk(150, 100, 'Фото 10×15')], ['Фото 15×21', pk(210, 150, 'Фото 15×21')], ['Подпись', pk(210, 40, 'Подпись')]]],
   ['Текст', [['Заголовок', tx('Заголовок', 60, 700)], ['Текст', tx('Текст', 30, 400)]]],
   ['Плашки', [['Плашка', tx('Раздел', 30, 400, {})], ...[['rect', 'Прямая'], ['round', 'Круглая'], ['pill', 'Капсула'], ['cut', 'Срез углов'], ['ticket', 'Билет'], ['plaque', 'Табличка'], ['petal', 'Лепестки'], ['star', 'Звезда'], ['stamp', 'Марка'], ['scallop', 'Фестоны']].map(([k, l]) => [l, tx('Раздел', 30, 400, { style: k, orn: 'none', border: 'single' })]),
     ['Лента', tx('Раздел', 30, 400, { style: 'ribbon', orn: 'none', border: 'single' })], ['Флажок', tx('Раздел', 30, 400, { style: 'flag', orn: 'none', border: 'none' })], ['Вымпел', tx('Раздел', 30, 400, { style: 'banner', orn: 'none', border: 'single' })],
@@ -3786,7 +3847,7 @@ async function exportVariantsPDF() {
 }
 /* ================= вкладки свойств: Вид / Размер / Цех ================= */
 const TABS = [['look', 'Вид'], ['deco', 'Оформление'], ['size', 'Размер'], ['prod', 'Цех']];
-const SEC_TAB = { 'Плашка': 'deco', 'Тень': 'deco', 'Формат и положение': 'size', 'Положение': 'size', 'Размер и положение': 'size', 'Выравнивание': 'size', 'Подложка': 'size',
+const SEC_TAB = { 'Ширина полос на карманах': 'prod', 'Плашка': 'deco', 'Тень': 'deco', 'Формат и положение': 'size', 'Положение': 'size', 'Размер и положение': 'size', 'Выравнивание': 'size', 'Подложка': 'size',
   'Проклейка': 'prod', 'Выемка под палец': 'prod', 'Массив карманов': 'prod', 'Отверстия под крепёж': 'prod', 'Раздел на части': 'prod' };
 const TAB_KEY = STORE + ':ptab';
 let propsTab = (() => { try { return localStorage.getItem(TAB_KEY) || 'look'; } catch { return 'look'; } })();
@@ -4120,6 +4181,7 @@ stage.addEventListener('pointermove', e => {
       { const q = o.rot % 180; o.lw = Math.max(20, Math.round(q ? nh : nw)); o.lh = Math.max(20, Math.round(q ? nw : nh)); if (!itemSizable(o)) o.custom = true; }
       syncDerived(o); nw = o.w; nh = o.h;
     } else if (o.type === 'pocket') {
+      if (o.system) return;
       const g = pocketGeom({ ...o, iw: 0, ih: 0 }), q = o.rot % 180, lw = q ? nh : nw, lh = q ? nw : nh;
       o.iw = Math.max(10, Math.round(lw - g.w)); o.ih = Math.max(10, Math.round(lh - g.h)); syncDerived(o); nw = o.w; nh = o.h;
     } else { o.w = Math.max(1, Math.round(nw)); o.h = Math.max(1, Math.round(nh)); nw = o.w; nh = o.h; }
@@ -4240,7 +4302,10 @@ const wiz = { fmt: 'А4', iw: 210, ih: 297, land: false, auto: true, cols: 3, ro
 const pocketOuter = (iw, ih) => { const p = makePocket(); p.iw = iw; p.ih = ih; return pocketGeom(p); };
 /* раскладка: сколько карманов и где — по размеру стенда, полям, зазорам и месту под заголовок */
 function wizLayout(W, H, o = wiz) {
-  const iw = o.land ? Math.max(o.iw, o.ih) : Math.min(o.iw, o.ih), ih = o.land ? Math.min(o.iw, o.ih) : Math.max(o.iw, o.ih), g = pocketOuter(iw, ih);
+  const system = o.fmt === systemName;
+  const iw = system ? 210 : o.land ? Math.max(o.iw, o.ih) : Math.min(o.iw, o.ih);
+  const ih = system ? 297 : o.land ? Math.min(o.iw, o.ih) : Math.max(o.iw, o.ih);
+  const g = system ? pocketGeom({ system }) : pocketOuter(iw, ih);
   const top = o.margin + (o.header ? o.headerH : 0), aw = W - 2 * o.margin, ah = H - top - o.margin;
   const C = o.auto ? Math.max(0, Math.floor((aw + o.gx) / (g.w + o.gx))) : o.cols, R = o.auto ? Math.max(0, Math.floor((ah + o.gy) / (g.h + o.gy))) : o.rows;
   const gw = C * g.w + Math.max(0, C - 1) * o.gx, gh = R * g.h + Math.max(0, R - 1) * o.gy;
@@ -4257,7 +4322,7 @@ function wizApply(o = wiz) {
   mutate(null, () => {
     const b = base(); b.w = W; b.h = H;
     if (o.replace) doc.objects = doc.objects.filter(x => x.type !== 'pocket');
-    L.list.forEach((p, i) => { const k = makePocket(); k.iw = L.iw; k.ih = L.ih; k.name = 'Карман ' + (i + 1); syncDerived(k); k.x = p.x; k.y = p.y; if (gid) k.group = gid; insertObj(k); ids.push(k.id); });
+    L.list.forEach((p, i) => { const k = makePocket(); k.system = o.fmt === systemName; k.iw = L.iw; k.ih = L.ih; k.name = 'Карман ' + (i + 1); syncDerived(k); k.x = p.x; k.y = p.y; if (gid) k.group = gid; insertObj(k); ids.push(k.id); });
     if (gid) doc.groups = (doc.groups || []).concat({ id: gid, name: 'Карманы', collapsed: true });
     if (o.header && o.headerH >= 40 && !doc.objects.some(x => x.type === 'text')) {
       const t = makeText(); t.text = 'Заголовок стенда'; t.size = Math.round(Math.min(o.headerH * 0.45, W / 12)); syncDerived(t);
@@ -4283,11 +4348,11 @@ function openWizard(opts = {}) {
     return el('label', { class: 'nf', title: title || null }, el('b', {}, label), i, el('i', {}, suf));
   };
   const chk = (label, k, after) => { const i = el('input', { type: 'checkbox' }); i.checked = !!wiz[k]; i.onchange = () => { wiz[k] = i.checked; after ? after() : draw(); }; return el('label', { class: 'check' }, i, label); };
-  const fmtSel = el('select', {}, POCKET_FORMATS.map(([n, a, b]) => el('option', { value: n }, `${n} — ${a}×${b} мм`)), el('option', { value: '' }, 'Свой формат'));
-  fmtSel.value = POCKET_FORMATS.some(f => f[0] === wiz.fmt) ? wiz.fmt : '';
+  const fmtSel = el('select', {}, el('option', { value: systemName }, systemName), POCKET_FORMATS.map(([n, a, b]) => el('option', { value: n }, `${n} — ${a}×${b} мм`)), el('option', { value: '' }, 'Свой формат'));
+  fmtSel.value = wiz.fmt === systemName || POCKET_FORMATS.some(f => f[0] === wiz.fmt) ? wiz.fmt : '';
   const own = el('div', { class: 'grid2' });
   const show = (n, v) => { n.style.display = v ? '' : 'none'; };
-  const fmtSync = () => { const f = POCKET_FORMATS.find(x => x[0] === fmtSel.value); if (f) { wiz.fmt = f[0]; wiz.iw = f[1]; wiz.ih = f[2]; } else wiz.fmt = ''; show(own, !f); };
+  const fmtSync = () => { const f = POCKET_FORMATS.find(x => x[0] === fmtSel.value); if (f) { wiz.fmt = f[0]; wiz.iw = f[1]; wiz.ih = f[2]; } else wiz.fmt = fmtSel.value; show(own, !wiz.fmt); show(orientation, wiz.fmt !== systemName); };
   fmtSel.onchange = () => { fmtSync(); draw(); };
   own.append(num('Ш', 'iw', { min: 20, max: 3000, title: 'Ширина вкладыша' }), num('В', 'ih', { min: 20, max: 3000, title: 'Высота вкладыша' }));
   const orient2 = () => { const s_ = segField([[false, 'Книжная'], [true, 'Альбомная']], wiz.land, v => { wiz.land = v; const n = orient2(); s_.replaceWith(n); draw(); }); return s_; };
@@ -4306,12 +4371,13 @@ function openWizard(opts = {}) {
     show(headBox, wiz.header); show(countBox, !wiz.auto);
     if (wiz.auto) { countBox.querySelectorAll('input')[0].value = L.C; countBox.querySelectorAll('input')[1].value = L.R; wiz.cols = Math.max(1, L.C); wiz.rows = Math.max(1, L.R); }
   };
+  const orientation = row(orient2());
   fmtSync();
   m.replaceChildren(el('div', { class: 'dlg', role: 'dialog', style: 'width:min(860px,100%)' },
     el('div', { class: 'dlg-h' }, el('span', {}, 'Мастер раскладки карманов'), B('', '✕', close, { cls: 'icon', title: 'Закрыть (Esc)' })),
     el('div', { class: 'dlg-b wiz', style: 'padding-top:14px' },
       el('div', { class: 'wiz-form' },
-        cap('Формат вкладыша'), row(fmtSel), own, row(orient2()),
+        cap('Формат вкладыша'), row(fmtSel), own, orientation,
         cap('Количество'), row(autoChk), countBox,
         cap('Зазоры и поля'), el('div', { class: 'grid2' }, num('Зазор ↔', 'gx'), num('Зазор ↕', 'gy')), row(num('Поля по краям', 'margin', { title: 'От края стенда до карманов' })),
         cap('Заголовок'), row(chk('Место под заголовок сверху', 'header')), headBox,
@@ -4546,7 +4612,7 @@ async function menuPaste(at) {
 
 /* ---- стиль: перенос настроек между элементами одного типа ---- */
 const STYLE_KEYS = {
-  pocket: ['tape', 'tapeColor', 'gap', 'notch', 'notchSize', 'showName', 'nameFs', 'fill', 'fillAccent', 'film', 'filmW'],
+  pocket: ['ownTape', 'ownFilm', 'tape', 'tapeColor', 'gap', 'notch', 'notchSize', 'showName', 'nameFs', 'fill', 'fillAccent', 'film', 'filmW'],
   qr: ['color', 'bg', 'bgOn', 'ecl', 'margin'],
   shape: ['fillType', 'fill', 'fill2', 'angle', 'fillOpacity', 'radius', 'opacity', ...GRAD_KEYS],
   text: ['font', 'size', 'weight', 'italic', 'underline', 'strike', 'caps', 'align', 'lh', 'ls', 'skew', 'color', 'colorOpacity', 'strokeW', 'strokeColor', 'shadow', 'plate'],
@@ -4569,6 +4635,7 @@ function pasteStyle() {
     for (const o of list) {
       const x = byId(o.id), { vsides, ...st } = styleClip.st;
       Object.assign(x, JSON.parse(JSON.stringify(st)));
+      applyPocketDefaults(x, base());
       if (vsides) for (const v of CW) x.sides[toLocalSide(v, x.rot || 0, x.flip)] = vsides[v];
     }
   });
@@ -4771,16 +4838,16 @@ function specSections() {
   if (P.length) {
     const groups = new Map();
     for (const o of P) {
-      const g = pocketGeom(o), key = [o.iw, o.ih, g.w, g.h, sidesTxt(o), o.tape].join('|');
+      const g = pocketGeom(o), key = [o.iw, o.ih, g.w, g.h, sidesTxt(o), o.tape, o.filmW].join('|');
       if (!groups.has(key)) groups.set(key, { o, g, n: 0 }); groups.get(key).n++;
     }
-    const rows = [...groups.values()].map(({ o, g, n }) => [formatName(o.iw, o.ih), `${mmTxt(o.iw)} × ${mmTxt(o.ih)}`, `${mmTxt(g.w)} × ${mmTxt(g.h)}`, sidesTxt(o), String(n)]);
+    const rows = [...groups.values()].map(({ o, g, n }) => [pocketLabel(o), `${mmTxt(o.iw)} × ${mmTxt(o.ih)}`, `${mmTxt(g.w)} × ${mmTxt(g.h)}`, `${sidesTxt(o)}, скотч ${o.tape} мм, самоклейка ${o.filmW} мм`, String(n)]);
     rows.push({ total: true, cells: ['Итого', '', '', '', String(P.length)] });
     secs.push({ title: 'Карманы', head: ['Формат', 'Вкладыш, мм', 'Карман, мм', 'Проклейка', 'Кол-во'], rows });
   }
   const mat = [];
   if (P.length) {
-    const plastic = P.reduce((t, o) => { const g = pocketGeom(o); return t + g.w * g.h; }, 0) / 1e6;
+    const plastic = P.reduce((t, o) => { const g = pocketGeom(o); return t + (o.system ? 2 * 225 * 305 : g.w * g.h); }, 0) / 1e6;
     mat.push(['Прозрачный пластик для карманов', `${fmtQty(plastic, 'м²')} м²`]);
     const tape = new Map();
     for (const o of P) tape.set(o.tape, (tape.get(o.tape) || 0) + tapedLen(o, o.tape));
@@ -4834,7 +4901,7 @@ function estimateItems() {
   const S = doc.objects.filter(o => o.type === 'shape' && o.visible), T = doc.objects.filter(o => o.type === 'text' && o.visible && o.text.trim());
   const parts = partsOf(b), area = b.w * b.h / 1e6, sheets = parts.reduce((t, r) => t + sheetsFor(r), 0), printArea = printAreaOf(b, parts);
   const decor = !!(b.image || b.fillType !== 'solid' || b.fill !== '#ffffff' || S.length || T.length);
-  const plastic = P.reduce((t, o) => { const g = pocketGeom(o); return t + g.w * g.h; }, 0) / 1e6;
+  const plastic = P.reduce((t, o) => { const g = pocketGeom(o); return t + (o.system ? 2 * 225 * 305 : g.w * g.h); }, 0) / 1e6;
   const tape = new Map();
   for (const o of P) tape.set(o.tape, (tape.get(o.tape) || 0) + tapedLen(o, o.tape) / 1000);
   const items = [
@@ -4894,7 +4961,7 @@ function workSections() {
   if (P.length) secs.push({ title: 'Карманы — координаты для сборки, мм (от левого верхнего угла стенда)', num: [4, 5, 6, 7],
     head: ['№', 'Название', 'Вкладыш', 'Карман Ш × В', 'Слева', 'Сверху', 'Справа', 'Снизу', 'Угол'],
     rows: P.map((o, i) => { const a = AB(o), t = tiltOf(o), ang = angleOf(o), lw = localWH(o);
-      return [String(i + 1), o.name, formatName(o.iw, o.ih), `${mmTxt(lw.w)} × ${mmTxt(lw.h)}`,
+      return [String(i + 1), o.name, pocketLabel(o), `${mmTxt(lw.w)} × ${mmTxt(lw.h)}`,
         t ? mmTxt(o.x + o.w / 2) + ' ц' : mmTxt(a.x), t ? mmTxt(o.y + o.h / 2) + ' ц' : mmTxt(a.y), t ? '—' : mmTxt(b.w - a.x - a.w), t ? '—' : mmTxt(b.h - a.y - a.h), ang ? String(ang).replace('.', ',') + '°' : '—']; }) });
   const I = workItems();
   if (I.length) secs.push({ title: 'Изделия — координаты, мм (Э — номер на чертеже)', head: ['№', 'Изделие', 'Ш × В', 'Слева', 'Сверху', 'Справа', 'Снизу', 'Угол'],
@@ -4927,7 +4994,7 @@ async function drawingPage() {
     const cx = X(o.x + o.w / 2), cy = Y(o.y + o.h / 2), r = Math.max(13, Math.min(22, Math.min(o.w, o.h) * k * 0.18));
     g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#1f2937'; g.lineWidth = 1.2; g.stroke();
     txt(String(i + 1), cx, cy + 1, { size: Math.round(r * 1.05), bold: true });
-    txt(formatName(o.iw, o.ih), cx, cy + r + 14, { size: 13, color: '#6b7280' });
+    txt(pocketLabel(o), cx, cy + r + 14, { size: 13, color: '#6b7280' });
   });
   // изделия — контур и номер «Э»
   const I = workItems();
@@ -6092,6 +6159,9 @@ function renderSharedBar() {
 
 /* ---- «Что нового» ---- */
 const WHATS_NEW = [
+  { v: '2026-12-18', date: '18 декабря 2026', items: [
+    'Обновлены размеры карманов А3–А6. Добавлена перекидная система 2 × А4. Ширину скотча и самоклейки можно задать на подложке или отдельно для кармана.'
+  ] },
   { v: '2026-11-17', date: '17 ноября 2026', items: [
     'Исправлено: при запуске пропадали картинки проекта, если вкладку закрыли сразу после правки. Картинки теперь хранятся в браузере отдельно от автосохранения и не теряются.',
     'Работа стала плавнее на проектах с большими фото: на холсте показываются облегчённые копии (в экспорт и печать по-прежнему идёт оригинал), превью в «Моих проектах» рисуется в фоне, список слоёв обновляется только там, где что-то изменилось.',
