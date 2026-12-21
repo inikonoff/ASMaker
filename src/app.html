@@ -723,12 +723,19 @@ function tapedLen(o, stripW = 0) {
   const corners = [['t', 'r'], ['r', 'b'], ['b', 'l'], ['l', 't']].filter(([a, c]) => s_[a] && s_[c]).length;
   return Math.max(0, sum - corners * stripW);
 }
+// При чтении проекта размеры текста могут временно измеряться запасным шрифтом.
+// Запоминаем выбор шрифта отдельно от документа до его явной смены.
+const restoredFonts = new WeakMap();
+const fontChoice = o => JSON.stringify([o.font, o.weight, o.italic]);
 function syncDerived(o) {
   let l = null;
   if (o.type === 'pocket') l = pocketGeom(o);
   else if (o.type === 'item') l = itemGeom(o);
   else if (o.type === 'divider') l = { w: o.lw, h: o.lh };
-  else if (o.type === 'text') l = textLayout(o);
+  else if (o.type === 'text') {
+    if (restoredFonts.has(o) && restoredFonts.get(o) !== fontChoice(o)) restoredFonts.delete(o);
+    l = textLayout(o);
+  }
   if (!l) return;
   const q = o.rot % 180; o.w = r2(q ? l.h : l.w); o.h = r2(q ? l.w : l.h);
 }
@@ -839,6 +846,7 @@ function normalizeObj(raw, ids) {
     const sh = o.shadow && typeof o.shadow === 'object' ? o.shadow : {};
     o.plate = normPlate(o.plate);
     o.shadow = { on: !!sh.on, color: normHex(sh.color) || '#000000', opacity: isFinite(sh.opacity) ? clamp(+sh.opacity, 0, 1) : 0.5, dx: isFinite(sh.dx) ? clamp(+sh.dx, -200, 200) : 2, dy: isFinite(sh.dy) ? clamp(+sh.dy, -200, 200) : 3, blur: isFinite(sh.blur) ? clamp(+sh.blur, 0, 100) : 2 };
+    restoredFonts.set(o, fontChoice(o));
     syncDerived(o);
   }
   if (o.type === 'grid') { o.step = clamp(+o.step || 50, 2, 5000); o.color = normHex(o.color) || '#2563eb'; o.lineOpacity = isFinite(o.lineOpacity) ? clamp(+o.lineOpacity, 0, 1) : 0.35; o.snap = o.snap !== false; o.export = !!o.export; }
@@ -2122,7 +2130,17 @@ function textLayout(o) {
 let relayoutT = 0;
 function relayoutTexts() {
   clearTimeout(relayoutT);
-  relayoutT = setTimeout(() => { const before = textBoxes(); for (const o of doc.objects) if (o.type === 'text') syncDerived(o); keepTextAnchors(before); nodes.forEach(n => { if (n.type === 'text') n.sig = null; }); invalidate('scene', 'overlay', 'props'); }, 30);
+  relayoutT = setTimeout(() => {
+    const before = textBoxes();
+    for (const o of doc.objects) if (o.type === 'text') {
+      syncDerived(o);
+      // Сохранённые координаты уже учитывают выравнивание текста и плашки.
+      if (restoredFonts.has(o)) before.delete(o.id);
+    }
+    keepTextAnchors(before);
+    nodes.forEach(n => { if (n.type === 'text') n.sig = null; });
+    invalidate('scene', 'overlay', 'props');
+  }, 30);
 }
 function textMarkup(o, exp) {
   const L = textLayout(o), f = fontDef(o.font);
@@ -6159,6 +6177,9 @@ function renderSharedBar() {
 
 /* ---- «Что нового» ---- */
 const WHATS_NEW = [
+  { v: '2026-12-21', date: '21 декабря 2026', items: [
+    'Исправлено смещение надписей и плашек при повторном открытии проекта после загрузки шрифтов.'
+  ] },
   { v: '2026-12-18', date: '18 декабря 2026', items: [
     'Обновлены размеры карманов А3–А6. Добавлена перекидная система 2 × А4. Ширину скотча и самоклейки можно задать на подложке или отдельно для кармана.'
   ] },
