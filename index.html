@@ -4956,7 +4956,7 @@ topBar.append(
   B('plus', '', () => zoomBy(1.25), { title: 'Приблизить (+)' }),
   B('fit', '', fit, { title: 'Показать целиком (0)' }),
   el('div', { class: 'sep' }),
-  B('moon', '', e => { e.stopPropagation(); themePop.hidden = !themePop.hidden; }, { title: 'Тема оформления', id: 'themeBtn' }),
+  B('moon', '', e => { e.stopPropagation(); themePop.hidden = !themePop.hidden; }, { title: 'Тема оформления и прокрутка холста', id: 'themeBtn' }),
   B('list', 'Спецификация', () => openSpec(), { cls: 'btn tb2', title: 'Материалы, размеры и расположение карманов' }),
   B('download', 'Экспорт', () => openExport(), { cls: 'btn primary', title: 'Экспорт: PNG, JPEG, TIFF, PDF, SVG (Ctrl+Shift+E)' }),
 );
@@ -5921,6 +5921,7 @@ function buildEmpty() {
   return [...standSections(), sec('Подсказки', el('div', { class: 'empty' },
     el('p', {}, 'Выберите слой на холсте или в панели слоёв. Новые элементы — во вкладке «Библиотека» слева.'),
     el('dl', { class: 'keys' },
+      el('dt', {}, 'Два пальца'), el('dd', {}, 'двигать холст на тачпаде, свести или развести — масштаб'),
       el('dt', {}, 'Колесо'), el('dd', {}, 'масштаб'),
       el('dt', {}, k('Alt'), ' + колесо'), el('dd', {}, 'точный масштаб, шаг 1%'),
       el('dt', {}, 'Правая кнопка'), el('dd', {}, 'клик — меню действий, протяжка — двигать холст'),
@@ -6529,11 +6530,29 @@ stage.addEventListener('pointerup', endPointer);
 stage.addEventListener('pointercancel', endPointer);
 stage.addEventListener('pointerleave', () => { hud.textContent = ''; setHover(null); hideNameTip(); });
 stage.addEventListener('pointerdown', hideNameTip, true); stage.addEventListener('wheel', hideNameTip, { passive: true, capture: true });
+// Браузер передаёт и колесо, и жест двумя пальцами как wheel.
+// В автоматическом режиме узнаём дискретные шаги колеса, остальные пиксельные
+// события считаем прокруткой тачпада. Не теряем вторую ось и инерцию жеста.
+let lastPadTime = -Infinity;
+function panScroll(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (scrollMode.value === 'pad') return true;
+  if (scrollMode.value === 'mouse' || e.deltaMode !== 0) return Math.abs(e.deltaX) > Math.abs(e.deltaY);
+  const dy = Math.abs(e.deltaY);
+  const step = (e.wheelDeltaY && e.wheelDeltaY % 120 === 0) || dy % 100 === 0 || dy % 120 === 0;
+  if (!e.deltaX && step && e.timeStamp - lastPadTime > 160) return false;
+  lastPadTime = e.timeStamp;
+  return true;
+}
 stage.addEventListener('wheel', e => {
   e.preventDefault();
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-  // колесо — масштаб вокруг курсора; горизонтальная прокрутка тачпада двигает холст
-  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !e.ctrlKey && !e.altKey) { view.x -= e.deltaX * k; invalidate('view'); return; }
+  if (panScroll(e)) {
+    view.x -= e.deltaX * k;
+    view.y -= e.deltaY * k;
+    invalidate('view');
+    return;
+  }
   if (e.altKey) { // точный масштаб: шаг 1% (100% — реальный размер)
     const d = e.deltaY || e.deltaX; if (!d) return;
     const pct = view.z / PX_PER_MM * 100, next = Math.max(1, (d > 0 ? Math.ceil(pct - 1e-6) - 1 : Math.floor(pct + 1e-6) + 1));
@@ -8476,6 +8495,9 @@ function renderSharedBar() {
 
 /* ---- «Что нового» ---- */
 const WHATS_NEW = [
+  { v: '2026-12-21-pad', date: '21 декабря 2026', items: [
+    'Двигайте холст двумя пальцами по тачпаду в любом направлении. Сведите или разведите пальцы для изменения масштаба. Режим прокрутки можно выбрать в меню темы.'
+  ] },
   { v: '2026-12-21', date: '21 декабря 2026', items: [
     'Исправлено смещение надписей и плашек при повторном открытии проекта после загрузки шрифтов.'
   ] },
@@ -8626,6 +8648,16 @@ themeLevel.addEventListener('input', () => { theme.level = +themeLevel.value; sa
 themeLevel.addEventListener('dblclick', () => { theme.level = 50; themeLevel.value = 50; saveTheme(); });
 const themePop = el('div', { class: 'pop', hidden: true }, el('h5', {}, 'Тема'), row(themeSeg), el('h5', { style: 'margin-top:12px' }, 'Насыщенность тёмной темы'), themeLevel,
   el('div', { class: 'cap', style: 'display:flex;justify-content:space-between;margin-top:2px' }, el('span', {}, 'графит'), el('span', {}, 'почти чёрный')));
+const scrollMode = el('select', { id: 'scrollMode', 'aria-label': 'Прокрутка холста', style: 'width:100%' },
+  el('option', { value: 'auto' }, 'Авто — тачпад и мышь'),
+  el('option', { value: 'pad' }, 'Тачпад — перемещение'),
+  el('option', { value: 'mouse' }, 'Мышь — масштаб'));
+scrollMode.value = lsGet(STORE + ':scrollMode', 'auto');
+scrollMode.onchange = () => {
+  lastPadTime = -Infinity;
+  lsSet(STORE + ':scrollMode', scrollMode.value);
+};
+themePop.append(el('h5', { style: 'margin-top:12px' }, 'Прокрутка холста'), scrollMode);
 document.body.append(themePop);
 themePop.append(el('label', { class: 'gchk', style: 'margin-top:12px' }, (() => { const i = el('input', { type: 'checkbox' }); i.checked = colorHints.on; i.onchange = () => { colorHints.on = i.checked; try { localStorage.setItem(STORE + ':colorHints', JSON.stringify(i.checked)); } catch {} propsSig = null; invalidate('props'); }; return i; })(), 'Подсказывать цвета'),
   el('button', { type: 'button', class: 'linkbtn', style: 'margin-top:8px', onclick: () => { themePop.hidden = true; openWhatsNew(); } }, 'Что нового в ASMaker'));
@@ -8692,5 +8724,5 @@ let fitted = false;
 new ResizeObserver(() => { if (!fitted && stage.clientWidth) { fitted = true; fit(); } else invalidate('view'); }).observe(stage);
 </script>
 </body>
-<!-- src-sha256: 6e1f2bdc56061cad -->
+<!-- src-sha256: 740f8e85af96a07d -->
 </html>
